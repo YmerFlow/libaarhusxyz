@@ -65,7 +65,44 @@ def df_apply(df, diffdf, rows, dummy_value = None):
                     values = np.where(pd.isna(diffdf[col].values), df.loc[rows, dstcol].values, values)
                 else:
                     values = np.where(diffdf[col].values == dummy_value, df.loc[rows, dstcol].values, values)
+            # A pandas nullable/extension diff with no missing values is equivalent to
+            # its plain numpy form; drop to numpy so a wide nullable int (Int64) narrows
+            # into a numpy column just like a plain int64 would. With missing values we
+            # leave it as-is: the native assignment then narrows nullable->nullable, or
+            # raises if the destination is a numpy column that cannot hold pd.NA.
+            if not isinstance(values.dtype, np.dtype) and not pd.isna(values).any():
+                values = np.asarray(values)
+            # The destination column's dtype is authoritative: a diff column with a
+            # wider dtype (e.g. a hand-built int64 frame, or an int column round-tripped
+            # to float64) should be narrowed to match, not rejected. pandas 3 raises
+            # LossySetitemError when the source dtype is wider, so pre-narrow the diff
+            # whenever its actual values survive the conversion losslessly.
+            dst_dtype = df[dstcol].dtype
+            if values.dtype != dst_dtype and _fits_dtype(values, dst_dtype):
+                values = values.astype(dst_dtype)
             df.loc[rows, dstcol] = values
+
+def _fits_dtype(values, dst_dtype):
+    """Whether ``values`` can be narrowed to ``dst_dtype`` without losing information.
+
+    Works for any numpy int/float combination (int->int, float->int of whole numbers,
+    float->float, ...) by checking that a round-trip through ``dst_dtype`` reproduces
+    every value -- NaN-aware, and value-based rather than width-based, so an int64
+    diff of small numbers fits int8 and a float64 diff of 1.0/0.0 fits int8, while a
+    genuinely out-of-range or fractional value does not.
+
+    Pandas nullable/extension dtypes (e.g. Int8 with pd.NA) narrow themselves
+    correctly and must not be handed to numpy (np.can_cast/astype raise on an
+    ExtensionDtype), so those return False and defer to the native assignment path.
+    """
+    if not (isinstance(getattr(values, "dtype", None), np.dtype)
+            and isinstance(dst_dtype, np.dtype)):
+        return False
+    restored = values.astype(dst_dtype).astype(values.dtype)  # unsafe casts never raise
+    same = values == restored
+    if values.dtype.kind == "f":
+        same = same | (np.isnan(values) & np.isnan(restored))
+    return bool(np.all(same))
 
 def _case_variants(*names):
     """Generate all capitalization variants (lower, upper, title) for a list of names,
