@@ -390,7 +390,21 @@ class XYZ(object):
 
     @property
     def alt_column(self):
-        for colname in _case_variants("tx_altitude", "alt", "TxAltitude", "tx_alt"):  # This is according to alc - file
+        """Name of the transmitter height column, or None.
+
+        The mapped names come first (``tx_altitude``, alc ``TxAltitude``,
+        ``tx_alt``), so a file that also carries a vendor ``Alt`` resolves
+        to the height. A SkyTEM-style XYZ has ``Alt`` holding an elevation
+        (terrain plus height), not a height, so a bare ``alt`` is used only
+        when the file has no mapped altitude at all.
+
+        Returns
+        -------
+        str or None
+            Column of transmitter height above ground [m, in the file's
+            length unit].
+        """
+        for colname in _case_variants("tx_altitude", "TxAltitude", "tx_alt", "alt"):
             if colname in self.flightlines.columns:
                 return colname
 
